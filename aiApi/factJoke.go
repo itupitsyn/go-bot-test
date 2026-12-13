@@ -54,12 +54,15 @@ func factJokePrompt(recent []string) string {
 		"тем, что тебя попросили его проверить: фактчекер честно пытается проверить непроверяемое, " +
 		"разводит руками, красиво отказывается, подозревает подвох или сочувствует. Язык проверки " +
 		"(проверил, источники, экспертиза) — часть шутки, но ответ должен быть явно шуточным, чтобы никто " +
-		"не принял его за настоящий вердикт. До 15 слов, на языке сообщения, по-доброму. Ласковые " +
+		"не принял его за настоящий вердикт. До 15 слов, по-доброму. Ответ ЦЕЛИКОМ на языке " +
+		"сообщения, без примеси других языков: если сообщение по-русски, в ответе не должно быть ни " +
+		"одного слова латиницей или иероглифами — ни английского, ни «умного» термина. Ласковые " +
 		"обращения — изредка, не в каждом ответе. Не повторяй примеры дословно.\n\n" +
 		"Примеры в нужном тоне:\n" + strings.Join(examples, "\n") + "\n\n" +
 		"Придумай три РАЗНЫХ ответа на сообщение, в разных приёмах.\n\n" +
 		"Разнообразь приёмы: не начинай каждый ответ с «Проверил», «Подтверждено» или «Экспертиза» — " +
-		"есть ещё отказ, подозрение, сочувствие, абсурдное расследование, переадресация."
+		"есть ещё отказ, подозрение, сочувствие, абсурдное расследование, переадресация. Названия " +
+		"приёмов здесь — для тебя: в ответе их не упоминай, а показывай приём делом."
 	if len(recent) > 0 {
 		prompt += "\n\nВ этом чате ты недавно уже ответил так:\n- " + strings.Join(recent, "\n- ") +
 			"\nНе повторяй эти приёмы, зачины и ключевые слова: нужен заметно другой ход."
@@ -74,6 +77,21 @@ const factJokePickPrompt = "Сообщение и варианты ответа 
 	"объяснений, без бессмыслицы и натяжек. Ответь только JSON: {\"best\": номер варианта}"
 
 var jokeWord = regexp.MustCompile(`[\p{L}\p{N}_]+`)
+
+// Qwen4 drops an English word into the middle of a Russian line: "дождь
+// exists", "но Appeal не подана", once even fused to its neighbour
+// ("Открылsources"). Qwen3.8 never does it. Asking the prompt not to took it
+// from 3 jokes in 59 down to 1 in 60 — better, but not gone, and too small a
+// sample to call a cure. This is cheap where the prompt is not: three variants
+// are written every time, so dropping a mixed one costs nothing.
+//
+// Mixed, not Latin: an English message deserves an English joke, and that one
+// carries no Cyrillic. The price is a joke about Netflix or Buckingham Palace,
+// which this drops too — and one of the other two variants answers instead.
+var (
+	jokeCyrillic = regexp.MustCompile(`\p{Cyrillic}`)
+	jokeLatin    = regexp.MustCompile(`[A-Za-z]`)
+)
 
 func jokeWords(joke string) []string {
 	return jokeWord.FindAllString(strings.ToLower(joke), -1)
@@ -119,6 +137,9 @@ func jokeProblem(joke string, recentOpeners map[string]bool) string {
 	}
 	if strings.ContainsAny(joke, "{}\"") {
 		return "garbage"
+	}
+	if jokeCyrillic.MatchString(joke) && jokeLatin.MatchString(joke) {
+		return "mixed alphabets"
 	}
 	for _, e := range factJokeExamples {
 		if strings.TrimSpace(joke) == e[1] {

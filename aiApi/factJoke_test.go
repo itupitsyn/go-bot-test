@@ -19,7 +19,9 @@ func TestJokeProblem(t *testing.T) {
 		"Официально подтверждаю, понедельник официально тяжёлый.": "repeated word",
 		strings.Repeat("слово ", 19): "too long",
 		`{"jokes": "x y"}`:           "garbage",
-		"Мнения не проверяю, у них иммунитет.": "copy of an example",
+		"Мнения не проверяю, у них иммунитет.":                     "copy of an example",
+		"Метеостанции подтверждают: дождь exists.":                 "mixed alphabets",
+		"Checked the sky. The rain is real, your patience is not.": "",
 	}
 	for joke, want := range cases {
 		if got := jokeProblem(joke, recent); got != want {
