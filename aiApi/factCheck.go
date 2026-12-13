@@ -268,7 +268,7 @@ func validEvidence(answer string, results []searchResult) ([]FactEvidence, error
 // both be true" keeps a contradiction; an unreadable answer drops it, which
 // errs toward "not found", the harmless side.
 func contradictionHolds(claim, quote string, now time.Time) (bool, error) {
-	answer, err := askLLM(factRecheckPrompt(now), fmt.Sprintf("Утверждение: %s\n\nЦитата: %s", claim, quote))
+	answer, err := askFactLLM(factRecheckPrompt(now), fmt.Sprintf("Утверждение: %s\n\nЦитата: %s", claim, quote))
 	if err != nil {
 		return false, err
 	}
@@ -313,7 +313,7 @@ const questionHint = "(Если оно сформулировано как во�
 // judge runs the evidence question and the recheck over one set of results.
 func judge(claim string, results []searchResult, state searchState, now time.Time) ([]FactEvidence, error) {
 	user := fmt.Sprintf("Утверждение: %s\n%s\n\n%s\n\nИсточники:\n%s", claim, questionHint, stateLine(state), numberedSnippets(results))
-	answer, err := askLLM(factEvidencePrompt(now), user)
+	answer, err := askFactLLM(factEvidencePrompt(now), user)
 	if err != nil {
 		return nil, err
 	}
