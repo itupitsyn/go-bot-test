@@ -1,10 +1,7 @@
 package aiApi
 
 import (
-	"encoding/base64"
 	"encoding/json"
-	"fmt"
-	"net/http"
 	"strings"
 )
 
@@ -24,7 +21,7 @@ const pictureTextPrompt = "Перепиши дословно весь текст
 	"Формат вывода — только текст с картинки."
 
 func buildPictureTextRequest(image []byte) ([]byte, error) {
-	dataURL := fmt.Sprintf("data:%s;base64,%s", http.DetectContentType(image), base64.StdEncoding.EncodeToString(image))
+	dataURL := imageDataURL(image)
 
 	return json.Marshal(visionRequest{
 		Messages: []visionMessage{
@@ -55,7 +52,7 @@ func readPictureText(image []byte) (string, error) {
 		return "", err
 	}
 
-	answer, err := postLLM(requestBody)
+	answer, err := postCloudFirst("fact check picture", requestBody)
 	if err != nil {
 		return "", err
 	}

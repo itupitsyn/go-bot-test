@@ -1,11 +1,8 @@
 package aiApi
 
 import (
-	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"log"
-	"net/http"
 	"strings"
 )
 
@@ -44,7 +41,7 @@ func photoShowsBody(image []byte) bool {
 		return false
 	}
 
-	answer, err := postLLM(body)
+	answer, err := postCloudFirst("sticker body", body)
 	if err != nil {
 		log.Println("[error] sticker pack: the body question went unanswered", err)
 		return false
@@ -57,8 +54,7 @@ func photoShowsBody(image []byte) bool {
 }
 
 func buildStickerBodyRequest(image []byte) ([]byte, error) {
-	dataURL := fmt.Sprintf("data:%s;base64,%s",
-		http.DetectContentType(image), base64.StdEncoding.EncodeToString(image))
+	dataURL := imageDataURL(image)
 
 	return json.Marshal(visionRequest{
 		Messages: []visionMessage{

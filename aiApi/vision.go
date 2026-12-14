@@ -1,11 +1,67 @@
 package aiApi
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	_ "image/gif"
+	"image/jpeg"
+	_ "image/png"
 	"net/http"
+
+	"golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
 )
+
+// visionImageMaxSide is the longest side of an image sent to a model. The
+// cloud bills by pixels and does not scale down by itself: measured
+// 14.12.2026, a 4000x3000 picture cost 15 481 tokens (3.36 RUB) against
+// ~1800 (0.42 RUB) for 1280x960, the size Telegram gives a photo. A picture
+// sent as a file comes at full size, so it is brought down to the same.
+const visionImageMaxSide = 1280
+
+// imageDataURL is the image as a data URL, scaled down to visionImageMaxSide.
+// An image that cannot be decoded goes as is: a bigger bill beats no answer.
+func imageDataURL(picture []byte) string {
+	picture = fitVisionImage(picture)
+
+	return fmt.Sprintf("data:%s;base64,%s", http.DetectContentType(picture),
+		base64.StdEncoding.EncodeToString(picture))
+}
+
+func fitVisionImage(picture []byte) []byte {
+	source, _, err := image.Decode(bytes.NewReader(picture))
+	if err != nil {
+		return picture
+	}
+
+	bounds := source.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	if width <= visionImageMaxSide && height <= visionImageMaxSide {
+		return picture
+	}
+
+	newWidth, newHeight := visionImageMaxSide, height*visionImageMaxSide/width
+	if height > width {
+		newWidth, newHeight = width*visionImageMaxSide/height, visionImageMaxSide
+	}
+
+	// White under a transparent picture: jpeg has no alpha, and a transparent
+	// sticker would otherwise come out on black.
+	scaled := image.NewRGBA(image.Rect(0, 0, max(newWidth, 1), max(newHeight, 1)))
+	draw.Draw(scaled, scaled.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+	draw.CatmullRom.Scale(scaled, scaled.Bounds(), source, bounds, draw.Over, nil)
+
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, scaled, &jpeg.Options{Quality: 85}); err != nil {
+		return picture
+	}
+
+	return out.Bytes()
+}
 
 // imageDescriptionMaxTokens caps the answer. Reasoning is switched off, so the
 // whole budget goes to the description itself; with reasoning on, a small cap
@@ -58,10 +114,9 @@ type visionImageURL struct {
 }
 
 // buildVisionRequest assembles the request body. The image goes inline as a
-// data URL: the llm host can't reach Telegram, and the server scales a large
-// image down by itself, so it is sent as is.
+// data URL: the model host can't reach Telegram.
 func buildVisionRequest(image []byte, languageCode string) ([]byte, error) {
-	dataURL := fmt.Sprintf("data:%s;base64,%s", http.DetectContentType(image), base64.StdEncoding.EncodeToString(image))
+	dataURL := imageDataURL(image)
 
 	return json.Marshal(visionRequest{
 		Messages: []visionMessage{
@@ -84,5 +139,5 @@ func generateImageDescription(image []byte, languageCode string) (string, error)
 		return "", err
 	}
 
-	return postLLM(requestBody)
+	return postCloudFirst("image description", requestBody)
 }

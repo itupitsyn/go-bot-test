@@ -1,11 +1,9 @@
 package aiApi
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log"
-	"net/http"
 	"strings"
 )
 
@@ -47,8 +45,7 @@ const photoDescriptionPrompt = "You describe a photograph that is about to be " 
 	"Do not say what is NOT in the picture."
 
 func buildPhotoDescriptionRequest(image []byte) ([]byte, error) {
-	dataURL := fmt.Sprintf("data:%s;base64,%s", http.DetectContentType(image),
-		base64.StdEncoding.EncodeToString(image))
+	dataURL := imageDataURL(image)
 
 	return json.Marshal(visionRequest{
 		Messages: []visionMessage{
