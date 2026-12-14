@@ -104,5 +104,5 @@ func postLLM(requestBody []byte) (string, error) {
 }
 
 func translatePrompt(text string) (string, error) {
-	return askLLM(translateSystemPrompt, text)
+	return askCloudFirst("translation", translateSystemPrompt, text)
 }

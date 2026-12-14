@@ -92,5 +92,5 @@ func summarySystemPrompt(languageCode string) string {
 }
 
 func generateSummary(text, languageCode string) (string, error) {
-	return askLLM(summarySystemPrompt(languageCode), text)
+	return askCloudFirst("summary", summarySystemPrompt(languageCode), text)
 }

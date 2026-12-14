@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -45,9 +46,9 @@ func (p *llmPair) wire(t *testing.T, cloudStatus int, cloudAnswer, localAnswer s
 	t.Cleanup(local.Close)
 
 	t.Setenv("AI_LLM_URL", local.URL)
-	t.Setenv("FACTCHECK_LLM_URL", cloud.URL)
-	t.Setenv("FACTCHECK_LLM_MODEL", "moonshotai/kimi-k3.1-pro")
-	t.Setenv("FACTCHECK_LLM_TOKEN", "test-token")
+	t.Setenv("CLOUD_LLM_URL", cloud.URL)
+	t.Setenv("CLOUD_LLM_MODEL", "moonshotai/kimi-k3.1-pro")
+	t.Setenv("CLOUD_LLM_TOKEN", "test-token")
 
 	saved := CloudLLMQuota
 	CloudLLMQuota = nil
@@ -70,9 +71,9 @@ func TestCloudLLMNeedsAllThreeSettings(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		t.Setenv("FACTCHECK_LLM_URL", c.url)
-		t.Setenv("FACTCHECK_LLM_MODEL", c.model)
-		t.Setenv("FACTCHECK_LLM_TOKEN", c.token)
+		t.Setenv("CLOUD_LLM_URL", c.url)
+		t.Setenv("CLOUD_LLM_MODEL", c.model)
+		t.Setenv("CLOUD_LLM_TOKEN", c.token)
 		if got := cloudLLMEnabled(); got != c.want {
 			t.Errorf("%s: want %v, got %v", c.name, c.want, got)
 		}
@@ -86,7 +87,7 @@ func TestFactLLMAsksTheCloud(t *testing.T) {
 	p := &llmPair{}
 	p.wire(t, http.StatusOK, answerBody("облачный ответ"), answerBody("домашний ответ"))
 
-	got, err := askFactLLM("система", "вопрос")
+	got, err := askCloudFirst("test", "система", "вопрос")
 	if err != nil {
 		t.Fatalf("unexpected error %v", err)
 	}
@@ -130,7 +131,7 @@ func TestFactLLMFallsBackWhenTheCloudFails(t *testing.T) {
 	p := &llmPair{}
 	p.wire(t, http.StatusBadGateway, "<html>502</html>", answerBody("домашний ответ"))
 
-	got, err := askFactLLM("система", "вопрос")
+	got, err := askCloudFirst("test", "система", "вопрос")
 	if err != nil {
 		t.Fatalf("unexpected error %v", err)
 	}
@@ -149,7 +150,7 @@ func TestFactLLMFallsBackOnAnEmptyCloudAnswer(t *testing.T) {
 	p := &llmPair{}
 	p.wire(t, http.StatusOK, `{"choices":[{"message":{"content":"   "}}]}`, answerBody("домашний ответ"))
 
-	got, err := askFactLLM("система", "вопрос")
+	got, err := askCloudFirst("test", "система", "вопрос")
 	if err != nil {
 		t.Fatalf("unexpected error %v", err)
 	}
@@ -163,7 +164,7 @@ func TestFactLLMRespectsTheQuota(t *testing.T) {
 	p.wire(t, http.StatusOK, answerBody("облачный ответ"), answerBody("домашний ответ"))
 	CloudLLMQuota = func() bool { return false }
 
-	got, err := askFactLLM("система", "вопрос")
+	got, err := askCloudFirst("test", "система", "вопрос")
 	if err != nil {
 		t.Fatalf("unexpected error %v", err)
 	}
@@ -178,9 +179,12 @@ func TestFactLLMRespectsTheQuota(t *testing.T) {
 func TestFactLLMWithoutCloudAsksOurOwn(t *testing.T) {
 	p := &llmPair{}
 	p.wire(t, http.StatusOK, answerBody("облачный ответ"), answerBody("домашний ответ"))
+	// Both names: an empty CLOUD_LLM_TOKEN alone would still find a key in
+	// FACTCHECK_LLM_TOKEN, which cloudLLMSetting reads on purpose.
+	t.Setenv("CLOUD_LLM_TOKEN", "")
 	t.Setenv("FACTCHECK_LLM_TOKEN", "")
 
-	got, err := askFactLLM("система", "вопрос")
+	got, err := askCloudFirst("test", "система", "вопрос")
 	if err != nil {
 		t.Fatalf("unexpected error %v", err)
 	}
@@ -189,6 +193,101 @@ func TestFactLLMWithoutCloudAsksOurOwn(t *testing.T) {
 	}
 	if p.cloudCalls != 0 {
 		t.Errorf("the cloud was asked %d times without a key", p.cloudCalls)
+	}
+}
+
+// TestSpareCloudModelIsAskedBeforeOurOwn: with our own host switched off, a
+// fallback that only knows how to reach it is a fallback to nothing.
+func TestSpareCloudModelIsAskedBeforeOurOwn(t *testing.T) {
+	var asked []string
+	localCalls := 0
+
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var sent struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(body, &sent)
+		asked = append(asked, sent.Model)
+
+		// The first model is down, the spare answers.
+		if len(asked) == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"error":"model is overloaded"}`)
+
+			return
+		}
+		_, _ = io.WriteString(w, answerBody("запасной ответ"))
+	}))
+	t.Cleanup(cloud.Close)
+
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		localCalls++
+		_, _ = io.WriteString(w, answerBody("домашний ответ"))
+	}))
+	t.Cleanup(local.Close)
+
+	t.Setenv("AI_LLM_URL", local.URL)
+	t.Setenv("CLOUD_LLM_URL", cloud.URL)
+	t.Setenv("CLOUD_LLM_MODEL", "moonshotai/kimi-k3.1-pro")
+	t.Setenv("CLOUD_LLM_TOKEN", "test-token")
+	t.Setenv("CLOUD_LLM_FALLBACK_MODEL", "deepseek/deepseek-v4.1-flash")
+
+	saved := CloudLLMQuota
+	CloudLLMQuota = nil
+	t.Cleanup(func() { CloudLLMQuota = saved })
+
+	got, err := askCloudFirst("test", "система", "вопрос")
+	if err != nil {
+		t.Fatalf("unexpected error %v", err)
+	}
+	if got != "запасной ответ" {
+		t.Errorf("want the spare model's answer, got %q", got)
+	}
+	if len(asked) != 2 || asked[1] != "deepseek/deepseek-v4.1-flash" {
+		t.Errorf("models asked: %v, want the spare second", asked)
+	}
+	if localCalls != 0 {
+		t.Errorf("our own model was asked %d times though the spare answered", localCalls)
+	}
+}
+
+// TestCloudLLMStillReadsTheOldNames: FACTCHECK_LLM_* went to the bot host
+// before the cloud covered anything but the fact check. Dropping them would
+// move every question back to our own model with no error anywhere — the kind
+// of outage that shows up only as a bill that stopped growing.
+func TestCloudLLMStillReadsTheOldNames(t *testing.T) {
+	p := &llmPair{}
+	p.wire(t, http.StatusOK, answerBody("облачный ответ"), answerBody("домашний ответ"))
+
+	cloudURL := os.Getenv("CLOUD_LLM_URL")
+	t.Setenv("CLOUD_LLM_URL", "")
+	t.Setenv("CLOUD_LLM_MODEL", "")
+	t.Setenv("CLOUD_LLM_TOKEN", "")
+	t.Setenv("FACTCHECK_LLM_URL", cloudURL)
+	t.Setenv("FACTCHECK_LLM_MODEL", "moonshotai/kimi-k3.1-pro")
+	t.Setenv("FACTCHECK_LLM_TOKEN", "test-token")
+
+	got, err := askCloudFirst("test", "система", "вопрос")
+	if err != nil {
+		t.Fatalf("unexpected error %v", err)
+	}
+	if got != "облачный ответ" {
+		t.Errorf("want the cloud's answer under the old names, got %q", got)
+	}
+	if p.cloudCalls != 1 {
+		t.Errorf("the cloud was asked %d times under the old names, want 1", p.cloudCalls)
+	}
+}
+
+// TestCloudLLMPrefersTheNewNames: with both sets present the new ones win, so
+// the host can be moved to CLOUD_LLM_* without first deleting the old lines.
+func TestCloudLLMPrefersTheNewNames(t *testing.T) {
+	t.Setenv("CLOUD_LLM_MODEL", "новая/модель")
+	t.Setenv("FACTCHECK_LLM_MODEL", "старая/модель")
+
+	if got := cloudLLMSetting("MODEL"); got != "новая/модель" {
+		t.Errorf("want the new name to win, got %q", got)
 	}
 }
 

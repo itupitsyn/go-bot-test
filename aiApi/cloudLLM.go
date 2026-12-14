@@ -12,28 +12,37 @@ import (
 	"time"
 )
 
-// The fact check may ask a cloud model instead of our own. Nothing else does:
-// translation and prompt enhancement sit in the hot path before a generation,
-// where a network round trip buys nothing, and the fact check is the one place
-// where the person is already waiting ~40 s for an answer and where being right
-// matters more than being fast.
+// Every question the bot asks a language model goes to a cloud model, with our
+// own as the fallback. It started with the fact check on 13.12.2026 and covers
+// everything since: the owner's call, taken after a blind comparison in which
+// our own model's jokes were picked last of five.
 //
-// Measured 13.12.2026 over routerai.ru on our own probes (21 prompts for
-// language leaking, 18 for refusals):
+// Measured 13.12.2026 over routerai.ru. Volume is from our own llama-server's
+// log over 32.8 days — 3333 requests, 1.384M input and 0.308M output tokens a
+// month, moderation and the avatar included:
 //
-//	moonshotai/kimi-k3.1-pro  no real language leaking, 23 tok/s, ~136 RUB/month
-//	deepseek/deepseek-v4.1-flash  the same, 78 tok/s, ~10 RUB/month
+//	moonshotai/kimi-k3.1-pro  23 tok/s, ~306 RUB/month at that volume
+//	deepseek/deepseek-v4.1-flash  78 tok/s, ~20 RUB/month, invented a fact
 //	z-ai/glm-5.4  leaks mid-sentence ("Оба знака ruled Венерой") — rejected
 //
-// Which one is used is config, not code: FACTCHECK_LLM_MODEL. All of them
-// refuse or evade one subject — what happened on Tiananmen Square in 1989 —
-// and state Beijing's position on Taiwan and Xinjiang as fact. That is why the
-// fallback below is not decoration: on a claim about those, the cloud model may
-// return nothing usable, and our own model has no such hole.
+// Kimi costs what it costs because its output is 871.82 RUB per million tokens
+// against 30 for the flash model; at our 0.308M that is 269 of the 306. The
+// owner chose it on taste, knowing the bill is about what the freed cards save
+// in electricity and that it is no faster than the model it replaces.
+//
+// Which one is used is config, not code: CLOUD_LLM_MODEL.
+//
+// Two measured reasons the fallback below is not decoration. Every candidate
+// refuses or evades one subject — what happened on Tiananmen Square in 1989 —
+// and states Beijing's position on Taiwan and Xinjiang as fact, where our own
+// model has no such hole. And on long Russian text Kimi drops an English word
+// about once in six answers ("легче, чем solitary усилие" in an astrology
+// forecast), which is why callers that must stay in one language check the
+// answer themselves rather than trust the prompt.
 const (
 	// cloudLLMTimeout covers one cloud question. Longer than llmTimeout: the
-	// fastest measured candidate does 78 tok/s and the slowest 23, and a fact
-	// check asks for a few hundred tokens of JSON.
+	// fastest measured candidate does 78 tok/s and the slowest 23, and the
+	// longest answers we ask for (a fact check's JSON, a forecast) take ~26 s.
 	cloudLLMTimeout = 2 * time.Minute
 )
 
@@ -48,10 +57,23 @@ var CloudLLMQuota func() bool
 
 // cloudLLMConfig is read per request, not cached, so the model can be changed
 // in the environment without rebuilding the image.
+//
+// The FACTCHECK_LLM_* names are still read: they went to the bot host before
+// this file covered anything but the fact check, and a deploy that silently
+// stopped finding them would fall back to our own model without an error —
+// visible only as a bill that stops growing.
 func cloudLLMConfig() (base, model, token string) {
-	return strings.TrimRight(strings.TrimSpace(os.Getenv("FACTCHECK_LLM_URL")), "/"),
-		strings.TrimSpace(os.Getenv("FACTCHECK_LLM_MODEL")),
-		strings.TrimSpace(os.Getenv("FACTCHECK_LLM_TOKEN"))
+	return strings.TrimRight(cloudLLMSetting("URL"), "/"),
+		cloudLLMSetting("MODEL"),
+		cloudLLMSetting("TOKEN")
+}
+
+func cloudLLMSetting(name string) string {
+	if value := strings.TrimSpace(os.Getenv("CLOUD_LLM_" + name)); value != "" {
+		return value
+	}
+
+	return strings.TrimSpace(os.Getenv("FACTCHECK_LLM_" + name))
 }
 
 // cloudLLMEnabled says whether a cloud model is configured at all. With any of
@@ -82,7 +104,16 @@ type cloudRequest struct {
 
 // askCloudLLM asks the configured cloud model one question.
 func askCloudLLM(systemPrompt, userText string) (string, error) {
-	base, model, token := cloudLLMConfig()
+	_, model, _ := cloudLLMConfig()
+
+	return askCloudModel(model, systemPrompt, userText)
+}
+
+// askCloudModel asks one named model at the configured endpoint. The model is
+// separate from the rest of the config because the spare model below is asked
+// through the same account and the same key — only the name differs.
+func askCloudModel(model, systemPrompt, userText string) (string, error) {
+	base, _, token := cloudLLMConfig()
 	if base == "" || model == "" || token == "" {
 		return "", fmt.Errorf("cloud llm is not configured")
 	}
@@ -126,20 +157,20 @@ func askCloudLLM(systemPrompt, userText string) (string, error) {
 	return contentOf(resBytes)
 }
 
-// askFactLLM is what the fact check asks. It tries the cloud model and falls
-// back to our own on any failure, because a check that dies on a network
-// hiccup is worse than a check answered by the model we already had.
+// askCloudFirst is what every caller asks. It tries the cloud model and falls
+// back to our own on any failure, because an answer from the model we already
+// had beats no answer at all on a network hiccup.
 //
-// The fallback is silent to the person on purpose: both models run the same
-// prompts, and the verdict is arithmetic over quotes verified against the
-// snippets they are attributed to (validEvidence), so neither model can
-// confirm anything on its own say-so. Which one answered is in the log.
-func askFactLLM(systemPrompt, userText string) (string, error) {
+// task names the caller ("translation", "fact check", ...) and exists only for
+// the log: the fallback is silent to the person, and with eight callers sharing
+// this path a line saying only "cloud llm failed" would not say whose video
+// prompt came from the other model.
+func askCloudFirst(task, systemPrompt, userText string) (string, error) {
 	if !cloudLLMEnabled() {
 		return askLLM(systemPrompt, userText)
 	}
 	if CloudLLMQuota != nil && !CloudLLMQuota() {
-		log.Println("fact check: cloud llm budget is spent, asking our own model")
+		log.Printf("%s: cloud llm budget is spent, asking our own model", task)
 
 		return askLLM(systemPrompt, userText)
 	}
@@ -149,7 +180,24 @@ func askFactLLM(systemPrompt, userText string) (string, error) {
 		return answer, nil
 	}
 
-	log.Println("[warn] fact check: cloud llm failed, asking our own model:", err)
+	// A spare cloud model, asked before our own. Our own host is being switched
+	// off now that everything runs in the cloud, so a fallback that only knows
+	// how to reach it is a fallback to nothing: one provider's bad minute would
+	// take out translation, prompts, summaries and the fact check at once. The
+	// spare is config, not code — CLOUD_LLM_FALLBACK_MODEL. Measured candidate:
+	// deepseek/deepseek-v4.1-flash, ~20 RUB/month at our volume, Russian clean.
+	if spare := cloudLLMSetting("FALLBACK_MODEL"); spare != "" {
+		log.Printf("[warn] %s: cloud llm failed, asking %s: %v", task, spare, err)
+
+		spareAnswer, spareErr := askCloudModel(spare, systemPrompt, userText)
+		if spareErr == nil {
+			return spareAnswer, nil
+		}
+
+		err = fmt.Errorf("%w; spare %s also failed: %v", err, spare, spareErr)
+	}
+
+	log.Printf("[warn] %s: cloud llm failed, asking our own model: %v", task, err)
 
 	return askLLM(systemPrompt, userText)
 }

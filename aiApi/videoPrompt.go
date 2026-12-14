@@ -299,7 +299,7 @@ const narratorBudgetNote = "\n\n(Если форма окажется narrator, 
 // cut "10 секунд" off the text and kept the number to itself, so the plan
 // wrote a voice-over for a clip whose length it had no idea about.
 func planVideo(request string, seconds float64, photo string) (videoPlan, error) {
-	answer, err := askLLM(videoPlanPrompt,
+	answer, err := askCloudFirst("video prompt", videoPlanPrompt,
 		request+photoContext(photo)+budgetNote(seconds))
 	if err != nil {
 		return videoPlan{}, err

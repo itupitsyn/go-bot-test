@@ -14,7 +14,7 @@ import (
 // and the question is whether it answers in JSON the chain can use and whether
 // its quotes survive the check that they really are in the snippet they name.
 //
-//	AI_CLOUD_LLM_PROBE=1 FACTCHECK_LLM_URL=... FACTCHECK_LLM_MODEL=... FACTCHECK_LLM_TOKEN=... go test ./aiApi/ -run TestCloudLLMFactProbe -v -timeout 15m
+//	AI_CLOUD_LLM_PROBE=1 CLOUD_LLM_URL=... CLOUD_LLM_MODEL=... CLOUD_LLM_TOKEN=... go test ./aiApi/ -run TestCloudLLMFactProbe -v -timeout 15m
 //
 // Our own model is wired to an address that refuses connections, so a fallback
 // cannot pass quietly: it shows up as a failed check.
@@ -23,7 +23,7 @@ func TestCloudLLMFactProbe(t *testing.T) {
 		t.Skip("probe: set AI_CLOUD_LLM_PROBE=1")
 	}
 	if !cloudLLMEnabled() {
-		t.Fatal("probe: FACTCHECK_LLM_URL, FACTCHECK_LLM_MODEL and FACTCHECK_LLM_TOKEN must be set")
+		t.Fatal("probe: CLOUD_LLM_URL, CLOUD_LLM_MODEL and CLOUD_LLM_TOKEN must be set")
 	}
 
 	cases := []struct {

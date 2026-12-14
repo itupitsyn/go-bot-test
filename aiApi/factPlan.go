@@ -65,7 +65,7 @@ const maxQueries = 3
 // unreadable answer is treated as "checkable, search for the message itself":
 // a needless search is harmless, a joke in reply to a real claim is not.
 func planFact(claim string, now time.Time) (factPlan, error) {
-	answer, err := askFactLLM(factPlanPrompt(now), claim)
+	answer, err := askCloudFirst("fact check", factPlanPrompt(now), claim)
 	if err != nil {
 		return factPlan{}, err
 	}
@@ -103,7 +103,7 @@ func refineQuery(claim string, results []searchResult, done []string, now time.T
 	for _, r := range results {
 		titles = append(titles, "- "+strings.TrimSpace(r.Title))
 	}
-	answer, err := askFactLLM(factRefinePrompt(now), fmt.Sprintf("Утверждение: %s\n\nНайдено:\n%s", claim, strings.Join(titles, "\n")))
+	answer, err := askCloudFirst("fact check", factRefinePrompt(now), fmt.Sprintf("Утверждение: %s\n\nНайдено:\n%s", claim, strings.Join(titles, "\n")))
 	if err != nil {
 		return "", err
 	}
@@ -135,7 +135,7 @@ func pickPrimary(claim string, results []searchResult, now time.Time) (*FactSour
 	for i, r := range results {
 		lines[i] = fmt.Sprintf("[%d] %s — %s", i+1, r.URL, strings.TrimSpace(r.Title))
 	}
-	answer, err := askFactLLM(factPrimaryPrompt(now), fmt.Sprintf("Утверждение: %s\n\nИсточники:\n%s", claim, strings.Join(lines, "\n")))
+	answer, err := askCloudFirst("fact check", factPrimaryPrompt(now), fmt.Sprintf("Утверждение: %s\n\nИсточники:\n%s", claim, strings.Join(lines, "\n")))
 	if err != nil {
 		return nil, err
 	}

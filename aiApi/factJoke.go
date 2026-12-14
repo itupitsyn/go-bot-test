@@ -158,7 +158,7 @@ func jokeProblem(joke string, recentOpeners map[string]bool) string {
 // then answers with a plain line of its own.
 func generateFactJoke(message string, recent []string) (string, error) {
 	message = clipRunes(message, 500)
-	answer, err := askLLM(factJokePrompt(recent), message)
+	answer, err := askCloudFirst("joke", factJokePrompt(recent), message)
 	if err != nil {
 		return "", err
 	}
@@ -207,7 +207,7 @@ func generateFactJoke(message string, recent []string) (string, error) {
 	if len(recent) > 0 {
 		user += "\n\nНедавние ответы в этом чате (выбирай вариант, непохожий на них):\n- " + strings.Join(recent, "\n- ")
 	}
-	pick, err := askLLM(factJokePickPrompt, user)
+	pick, err := askCloudFirst("joke pick", factJokePickPrompt, user)
 	if err != nil {
 		return passed[0], nil
 	}

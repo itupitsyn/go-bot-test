@@ -170,7 +170,7 @@ func buildImagePrompt(source string) (string, string, error) {
 		return translated, promptModeAsIs, err
 	}
 
-	enhanced, err := askLLM(enhanceSystemPrompt, source)
+	enhanced, err := askCloudFirst("prompt enhancement", enhanceSystemPrompt, source)
 	if err == nil {
 		if accepted, ok := acceptEnhanced(enhanced, source); ok {
 			return accepted, promptModeEnhanced, nil
