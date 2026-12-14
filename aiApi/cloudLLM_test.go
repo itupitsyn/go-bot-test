@@ -305,3 +305,47 @@ func TestCloudLLMErrorKeepsTheKeyOut(t *testing.T) {
 		t.Error("the error text carries the key")
 	}
 }
+
+// TestVideoPhotoIsDescribedInTheCloud: our own model is switched off since
+// 13.12.2026, and a photo it was still asked about went undescribed every time.
+func TestVideoPhotoIsDescribedInTheCloud(t *testing.T) {
+	var pair llmPair
+	pair.wire(t, http.StatusOK, answerBody("A cat sleeps on a windowsill."), answerBody("local"))
+
+	got := describeVideoPhoto([]byte("\x89PNG\r\n\x1a\n fake image"))
+	if got != "A cat sleeps on a windowsill." {
+		t.Fatalf("описание не из облака: %q", got)
+	}
+	if pair.cloudCalls != 1 || pair.localCalls != 0 {
+		t.Fatalf("облако %d, своя модель %d", pair.cloudCalls, pair.localCalls)
+	}
+
+	var sent map[string]any
+	if err := json.Unmarshal(pair.cloudBody, &sent); err != nil {
+		t.Fatalf("в облако ушёл не json: %v", err)
+	}
+	if sent["model"] != "moonshotai/kimi-k3.1-pro" {
+		t.Errorf("модель не указана: %v", sent["model"])
+	}
+	if _, ok := sent["reasoning_effort"]; ok {
+		t.Error("reasoning_effort нашего сервера ушёл в облако")
+	}
+	if !strings.Contains(string(pair.cloudBody), `"enabled":false`) {
+		t.Errorf("рассуждение не выключено: %s", pair.cloudBody)
+	}
+	if !strings.Contains(string(pair.cloudBody), "data:image/png;base64,") {
+		t.Error("картинка не доехала")
+	}
+}
+
+func TestVideoPhotoFallsBackWhenTheCloudFails(t *testing.T) {
+	var pair llmPair
+	pair.wire(t, http.StatusBadGateway, "bad gateway", answerBody("A dog runs on a beach."))
+
+	if got := describeVideoPhoto([]byte("\x89PNG\r\n\x1a\n fake image")); got != "A dog runs on a beach." {
+		t.Fatalf("своя модель не выручила: %q", got)
+	}
+	if pair.localCalls != 1 {
+		t.Errorf("своя модель спрошена %d раз", pair.localCalls)
+	}
+}

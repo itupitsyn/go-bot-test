@@ -129,6 +129,56 @@ func askCloudModel(model, systemPrompt, userText string) (string, error) {
 		return "", err
 	}
 
+	return postCloud(body)
+}
+
+// postCloudFirst sends a request that is already built — one with an image in
+// it — to the cloud model, and to our own when the cloud cannot answer. The
+// body is the one our own model takes, so the model name and the reasoning
+// switch are put in here and reasoning_effort, which is our server's, is taken
+// out.
+func postCloudFirst(task string, requestBody []byte) (string, error) {
+	if !cloudLLMEnabled() {
+		return postLLM(requestBody)
+	}
+	if CloudLLMQuota != nil && !CloudLLMQuota() {
+		log.Printf("%s: cloud llm budget is spent, asking our own model", task)
+
+		return postLLM(requestBody)
+	}
+
+	_, model, _ := cloudLLMConfig()
+
+	var request map[string]any
+	err := json.Unmarshal(requestBody, &request)
+	if err == nil {
+		request["model"] = model
+		request["reasoning"] = map[string]bool{"enabled": false}
+		delete(request, "reasoning_effort")
+
+		var body []byte
+		body, err = json.Marshal(request)
+		if err == nil {
+			var answer string
+			answer, err = postCloud(body)
+			if err == nil {
+				return answer, nil
+			}
+		}
+	}
+
+	log.Printf("[warn] %s: cloud llm failed, asking our own model: %v", task, err)
+
+	return postLLM(requestBody)
+}
+
+// postCloud sends one request body to the configured endpoint.
+func postCloud(body []byte) (string, error) {
+	base, _, token := cloudLLMConfig()
+	if base == "" || token == "" {
+		return "", fmt.Errorf("cloud llm is not configured")
+	}
+
 	request, err := http.NewRequest(http.MethodPost, base+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return "", err

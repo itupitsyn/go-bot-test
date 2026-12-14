@@ -81,7 +81,7 @@ func describeVideoPhoto(image []byte) string {
 		return ""
 	}
 
-	answer, err := postLLM(body)
+	answer, err := postCloudFirst("video photo", body)
 	if err != nil {
 		log.Printf("video photo: the llm did not describe it (%v), planning blind\n", err)
 
