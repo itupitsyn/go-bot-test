@@ -741,3 +741,58 @@ func TestSilentSceneIsNeverGivenSpeech(t *testing.T) {
 		t.Errorf("сцену диктора тронули: %q", got)
 	}
 }
+
+// TestPlanAfterThinkingAloudIsRead: облачная модель пишет рассуждение перед
+// json даже с выключенным reasoning.
+func TestPlanAfterThinkingAloudIsRead(t *testing.T) {
+	planLLM(t, `I need respond JSON object only. The request is a scene.
+{"form":"silent","scene":"A cat sleeps on a windowsill","lines":[],
+"camera":"the camera holds steady","sound":"a quiet room"}`)
+
+	prompt, _, err := buildVideoPrompt("кот спит на подоконнике", 5, "")
+	if err != nil {
+		t.Fatalf("план с рассуждением не прочитан: %v", err)
+	}
+	if !strings.Contains(prompt, "A cat sleeps on a windowsill") {
+		t.Errorf("промпт собран не из плана: %q", prompt)
+	}
+}
+
+// TestFailedPlanIsAskedOnceMore: 14.12.2026 модель додумала до конца токенов и
+// так и не написала json, а видео из-за этого не вышло вовсе.
+func TestFailedPlanIsAskedOnceMore(t *testing.T) {
+	videoPlanRetryPause = 0
+
+	answers := []string{
+		`I need respond JSON object only. Should analyze the request first`,
+		`{"form":"silent","scene":"A cat sleeps on a windowsill","lines":[],
+"camera":"the camera holds steady","sound":"a quiet room"}`,
+	}
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			answer := answers[min(calls, len(answers)-1)]
+			calls++
+
+			reply, _ := json.Marshal(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]string{"content": answer}},
+				},
+			})
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(reply)
+		}))
+	t.Cleanup(server.Close)
+	t.Setenv("AI_LLM_URL", server.URL)
+
+	prompt, _, err := buildVideoPrompt("кот спит на подоконнике", 5, "")
+	if err != nil {
+		t.Fatalf("второй попытки не было: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("план спрашивали %d раз, ждали 2", calls)
+	}
+	if !strings.Contains(prompt, "A cat sleeps on a windowsill") {
+		t.Errorf("промпт собран не из второго ответа: %q", prompt)
+	}
+}

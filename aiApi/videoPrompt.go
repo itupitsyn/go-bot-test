@@ -6,6 +6,7 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -298,7 +299,27 @@ const narratorBudgetNote = "\n\n(Если форма окажется narrator, 
 // The length of the clip travels with it. Until 11.11.2026 it did not: the bot
 // cut "10 секунд" off the text and kept the number to itself, so the plan
 // wrote a voice-over for a clip whose length it had no idea about.
+//
+// A failed plan is asked for once more. Without a plan there is no video, and
+// both failures seen after the move to the cloud (14.12.2026) were one-offs: the
+// endpoint not answering for half a minute, and the model thinking aloud until
+// it ran out of tokens without ever writing the json.
 func planVideo(request string, seconds float64, photo string) (videoPlan, error) {
+	plan, err := askVideoPlan(request, seconds, photo)
+	if err == nil {
+		return plan, nil
+	}
+
+	log.Printf("[warn] video plan failed, asking once more: %v\n", err)
+	time.Sleep(videoPlanRetryPause)
+
+	return askVideoPlan(request, seconds, photo)
+}
+
+// videoPlanRetryPause is a variable only so that tests need not wait.
+var videoPlanRetryPause = 3 * time.Second
+
+func askVideoPlan(request string, seconds float64, photo string) (videoPlan, error) {
 	answer, err := askCloudFirst("video prompt", videoPlanPrompt,
 		request+photoContext(photo)+budgetNote(seconds))
 	if err != nil {
@@ -538,7 +559,7 @@ func knownForm(form string, lines []string) string {
 // the person actually wrote.
 func parseVideoPlan(answer, request string, seconds float64) (videoPlan, error) {
 	var plan videoPlan
-	if err := json.Unmarshal([]byte(unfence(answer)), &plan); err != nil {
+	if err := json.Unmarshal([]byte(jsonObjectOf(answer)), &plan); err != nil {
 		return videoPlan{}, fmt.Errorf("video plan is not valid json (%w): %s", err, answer)
 	}
 
@@ -641,6 +662,24 @@ func parseVideoPlan(answer, request string, seconds float64) (videoPlan, error) 
 	}
 
 	return plan, nil
+}
+
+// jsonObjectOf finds the json object in the answer. The cloud model sometimes
+// thinks aloud before it, even with reasoning switched off: what stands
+// between the first opening and the last closing brace is the object.
+func jsonObjectOf(answer string) string {
+	text := unfence(answer)
+	if json.Valid([]byte(text)) {
+		return text
+	}
+
+	start := strings.Index(text, "{")
+	end := strings.LastIndex(text, "}")
+	if start < 0 || end <= start {
+		return text
+	}
+
+	return text[start : end+1]
 }
 
 // unfence unwraps an answer the model put in a markdown code fence. Asking for
