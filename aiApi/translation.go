@@ -18,6 +18,7 @@ type chatCompletionResponse struct {
 		Message struct {
 			Content string `json:"content"`
 		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Error *struct {
 		Message string `json:"message"`
@@ -44,6 +45,12 @@ func contentOf(resBytes []byte) (string, error) {
 
 	if len(parsed.Choices) == 0 {
 		return "", fmt.Errorf("llm returned no choices: %s", string(resBytes))
+	}
+
+	// Before the text is looked at: a filtered answer is empty or cut short, and
+	// neither is a breakage.
+	if parsed.Choices[0].FinishReason == llmFilterReason {
+		return "", &RefusalError{Category: RefusalLLM, Where: "prompt"}
 	}
 
 	content := strings.TrimSpace(parsed.Choices[0].Message.Content)

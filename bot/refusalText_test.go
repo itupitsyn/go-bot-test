@@ -24,6 +24,10 @@ func TestGenerationErrorTextSplitsRefusalFromOutage(t *testing.T) {
 			err:  fmt.Errorf("edit: %w", &aiApi.RefusalError{Category: aiApi.RefusalMinor, Where: "image"}),
 			want: imageRefusalText,
 		},
+		"отказ облачной llm": {
+			err:  fmt.Errorf("i2v: %w", &aiApi.RefusalError{Category: aiApi.RefusalLLM, Where: "prompt"}),
+			want: imageRefusalText,
+		},
 		"фильтр не ответил": {
 			err:  fmt.Errorf("image: %w", &aiApi.RefusalError{Category: aiApi.RefusalUnavailable}),
 			want: serverDeadText,

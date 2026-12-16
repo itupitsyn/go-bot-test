@@ -220,6 +220,9 @@ func postCloudFirst(task string, requestBody []byte) (string, error) {
 			if err == nil {
 				return answer, nil
 			}
+			if errors.Is(err, ErrRefused) {
+				return "", err
+			}
 		}
 	}
 
@@ -324,6 +327,12 @@ func askCloudFirst(task, systemPrompt, userText string) (string, error) {
 	answer, err := askCloudLLM(systemPrompt, userText)
 	if err == nil {
 		return answer, nil
+	}
+
+	// A refusal over the content is an answer, not a failure: nobody else is
+	// asked, and the person is told no instead of "the server died".
+	if errors.Is(err, ErrRefused) {
+		return "", err
 	}
 
 	// A spare cloud model, asked before our own. Our own host is being switched

@@ -2,6 +2,7 @@ package aiApi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"regexp"
@@ -303,11 +304,12 @@ const narratorBudgetNote = "\n\n(Если форма окажется narrator, 
 // A failed plan is asked for once more. Without a plan there is no video, and
 // both failures seen after the move to the cloud (14.12.2026) were one-offs: the
 // endpoint not answering for half a minute, and the model thinking aloud until
-// it ran out of tokens without ever writing the json.
+// it ran out of tokens without ever writing the json. A refusal over the content
+// is not asked again: the same words get the same answer.
 func planVideo(request string, seconds float64, photo string) (videoPlan, error) {
 	plan, err := askVideoPlan(request, seconds, photo)
-	if err == nil {
-		return plan, nil
+	if err == nil || errors.Is(err, ErrRefused) {
+		return plan, err
 	}
 
 	log.Printf("[warn] video plan failed, asking once more: %v\n", err)

@@ -24,7 +24,15 @@ const (
 	// must never be reported as "I don't work with such content" — that would
 	// be a lie and would send them off rewriting a perfectly fine prompt.
 	RefusalUnavailable = "unavailable"
+	// RefusalLLM is not the service's word but ours: the cloud llm's own
+	// filter cut the answer off, so the request never got to the service.
+	RefusalLLM = "llm"
 )
+
+// llmFilterReason is the finish_reason of an answer the llm provider's content
+// filter stopped. It comes with status 200 and, as seen on 17.12.2026, an
+// empty text.
+const llmFilterReason = "content_filter"
 
 // RefusalError carries the category so the caller can tell those three apart.
 type RefusalError struct {

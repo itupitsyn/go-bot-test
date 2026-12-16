@@ -178,6 +178,32 @@ func TestAnAnsweredRefusalIsNotAskedAgain(t *testing.T) {
 	}
 }
 
+// TestAFilteredPlanIsARefusal is the answer of 17.12.2026: status 200, an empty
+// text and finish_reason "content_filter". The bot took it for a breakage, asked
+// twice more and told the person the server had died.
+func TestAFilteredPlanIsARefusal(t *testing.T) {
+	p := &llmPair{}
+	p.wire(t, http.StatusOK,
+		`{"choices":[{"finish_reason":"content_filter","index":0,"message":{"content":"","refusal":null,"role":"assistant"}}]}`,
+		answerBody("домашний ответ"))
+
+	_, _, err := buildVideoPrompt("кот спит на подоконнике", 5, "")
+
+	var refusal *RefusalError
+	if !errors.As(err, &refusal) || refusal.Category != RefusalLLM {
+		t.Fatalf("want a refusal of the llm, got %v", err)
+	}
+	if p.cloudCalls != 1 || p.localCalls != 0 {
+		t.Errorf("want one cloud question and no local one, got cloud %d, local %d",
+			p.cloudCalls, p.localCalls)
+	}
+
+	_, err = postCloudFirst("test", []byte(`{"messages":[]}`))
+	if !errors.Is(err, ErrRefused) || p.localCalls != 0 {
+		t.Errorf("a question with a picture must be refused too, got %v, local %d", err, p.localCalls)
+	}
+}
+
 // TestADroppedConnectionIsWorthAnotherTry covers the failure that actually
 // happened: not a status at all, but a connection the bot host could not open
 // for half a minute.
