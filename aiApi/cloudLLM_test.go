@@ -2,9 +2,12 @@ package aiApi
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -138,8 +141,59 @@ func TestFactLLMFallsBackWhenTheCloudFails(t *testing.T) {
 	if got != "домашний ответ" {
 		t.Errorf("want our own model's answer, got %q", got)
 	}
-	if p.cloudCalls != 1 || p.localCalls != 1 {
-		t.Errorf("want one try each, got cloud %d, local %d", p.cloudCalls, p.localCalls)
+	if p.cloudCalls != cloudLLMAttempts || p.localCalls != 1 {
+		t.Errorf("want %d cloud tries and one local, got cloud %d, local %d",
+			cloudLLMAttempts, p.cloudCalls, p.localCalls)
+	}
+}
+
+// TestGatewayRefusalIsAskedAgain and the test below it are the two halves of
+// the rule added on 15.12.2026, after one dropped connection to routerai cost
+// a person their video: a failure that never reached a model is repeated, and
+// one that did is not. Telling them apart is the whole point — repeating a
+// question the model already answered pays for it twice.
+func TestGatewayRefusalIsAskedAgain(t *testing.T) {
+	p := &llmPair{}
+	p.wire(t, http.StatusServiceUnavailable, "<html>503</html>", answerBody("домашний ответ"))
+
+	_, err := askCloudFirst("test", "система", "вопрос")
+	if err != nil {
+		t.Fatalf("unexpected error %v", err)
+	}
+	if p.cloudCalls != cloudLLMAttempts {
+		t.Errorf("want the cloud asked %d times, got %d", cloudLLMAttempts, p.cloudCalls)
+	}
+}
+
+func TestAnAnsweredRefusalIsNotAskedAgain(t *testing.T) {
+	p := &llmPair{}
+	p.wire(t, http.StatusPaymentRequired, `{"error":"the balance is spent"}`, answerBody("домашний ответ"))
+
+	_, err := askCloudFirst("test", "система", "вопрос")
+	if err != nil {
+		t.Fatalf("unexpected error %v", err)
+	}
+	if p.cloudCalls != 1 {
+		t.Errorf("want the cloud asked once, got %d", p.cloudCalls)
+	}
+}
+
+// TestADroppedConnectionIsWorthAnotherTry covers the failure that actually
+// happened: not a status at all, but a connection the bot host could not open
+// for half a minute.
+func TestADroppedConnectionIsWorthAnotherTry(t *testing.T) {
+	dropped := &url.Error{Op: "Post", URL: "https://routerai.ru/api/v1/chat/completions",
+		Err: &net.OpError{Op: "dial", Err: errors.New("i/o timeout")}}
+	if !worthAskingAgain(dropped) {
+		t.Error("a connection that was never opened must be worth another try")
+	}
+
+	// A connection that broke while the answer was coming back is a different
+	// thing: the model may have written it, and the bill may already have it.
+	broken := &url.Error{Op: "Post", URL: "https://routerai.ru/api/v1/chat/completions",
+		Err: &net.OpError{Op: "read", Err: errors.New("connection reset by peer")}}
+	if worthAskingAgain(broken) {
+		t.Error("an answer that broke in flight must not be asked for again")
 	}
 }
 

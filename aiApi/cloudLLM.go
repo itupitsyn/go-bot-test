@@ -3,9 +3,11 @@ package aiApi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -44,9 +46,63 @@ const (
 	// fastest measured candidate does 78 tok/s and the slowest 23, and the
 	// longest answers we ask for (a fact check's JSON, a forecast) take ~26 s.
 	cloudLLMTimeout = 2 * time.Minute
+
+	// cloudLLMDialTimeout is how long ONE attempt waits for the connection
+	// itself, as opposed to the answer. Go's default is 30 s, and that is what
+	// made a network hiccup cost a person their video on 15.12.2026: the bot
+	// sat on a dead socket for half a minute, then asked our own model, which
+	// is switched off and answers 502.
+	//
+	// 8 s is measured, not guessed. The path from the bot host to routerai
+	// drops SYNs in spells: connecting took 1.05 s (one dropped), 3.1 s (two)
+	// and once 7.1 s, while the eighteen connections right after each of those
+	// took 42 ms. So 8 s covers every slow connection we have seen and gives
+	// up quickly on a path that is dead for the moment.
+	//
+	// Idling is NOT what brings the spells on, which is worth knowing because
+	// it rules out the obvious cure: connections made after 60, 120, 240 and
+	// 420 s of silence took 43-91 ms, so holding one open would not have saved
+	// the video that was lost. Only repeating helps, and only against a short
+	// spell: the one on 15.12.2026 swallowed SYNs for over a minute, longer
+	// than three tries can cover.
+	cloudLLMDialTimeout = 8 * time.Second
+
+	// cloudLLMAttempts and cloudLLMRetryPause keep the wait before the
+	// fallback close to what one 30-second attempt used to cost: 8 + 1 + 8 + 2
+	// + 8 is 27 s, three chances instead of one. Repeating is what warms the
+	// path up — the measurement above is exactly that, a failed connection
+	// followed by instant ones.
+	cloudLLMAttempts   = 3
+	cloudLLMRetryPause = time.Second
 )
 
-var cloudLLMClient = &http.Client{Timeout: cloudLLMTimeout}
+// errCloudGateway marks a refusal the gateway itself reported (502, 503, 504).
+// It is retried, unlike every other status: those mean our question reached a
+// model and was answered, badly or not at all, and asking twice would pay
+// twice. A gateway refusal means it never got that far.
+var errCloudGateway = errors.New("cloud llm gateway refused the question")
+
+var cloudLLMClient = &http.Client{
+	Timeout:   cloudLLMTimeout,
+	Transport: cloudLLMTransport(),
+}
+
+// cloudLLMTransport clones the default one rather than building a fresh
+// http.Transport: a fresh one silently loses the proxy from the environment,
+// the TLS handshake timeout and the rest of the defaults.
+func cloudLLMTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{
+		Timeout: cloudLLMDialTimeout,
+		// This saves a handshake on questions that come close together, and
+		// nothing more: the measurement above shows an idle path is as fast as
+		// a busy one, so it is not a cure for the dropped SYNs.
+		KeepAlive: 30 * time.Second,
+	}).DialContext
+	transport.IdleConnTimeout = 10 * time.Minute
+
+	return transport
+}
 
 // CloudLLMQuota, when set, is asked before every cloud question and may refuse
 // it; the question then goes to our own model. Unlike Brave, a missing hook is
@@ -179,6 +235,40 @@ func postCloud(body []byte) (string, error) {
 		return "", fmt.Errorf("cloud llm is not configured")
 	}
 
+	var err error
+	for attempt := 1; ; attempt++ {
+		var answer string
+		answer, err = postCloudOnce(base, token, body)
+		if err == nil {
+			return answer, nil
+		}
+		if attempt == cloudLLMAttempts || !worthAskingAgain(err) {
+			return "", err
+		}
+
+		log.Printf("[warn] cloud llm attempt %d of %d failed, asking again: %v",
+			attempt, cloudLLMAttempts, err)
+		time.Sleep(cloudLLMRetryPause * time.Duration(attempt))
+	}
+}
+
+// worthAskingAgain tells a failure that cost us nothing from one that already
+// cost us an answer. Only two kinds are repeated: a connection that was never
+// established, and a refusal from the gateway. A model that answered with 400
+// or 402 will answer the same way twice, and a question that timed out while
+// the answer was being written may well be on the bill already.
+func worthAskingAgain(err error) bool {
+	if errors.Is(err, errCloudGateway) {
+		return true
+	}
+
+	var failure *net.OpError
+
+	return errors.As(err, &failure) && failure.Op == "dial"
+}
+
+// postCloudOnce sends the body once.
+func postCloudOnce(base, token string, body []byte) (string, error) {
 	request, err := http.NewRequest(http.MethodPost, base+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return "", err
@@ -201,7 +291,13 @@ func postCloud(body []byte) (string, error) {
 	// does not: the key travels in a header, and an endpoint that echoed it
 	// would be the thing to fix, not to hide.
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("cloud llm request failed with status %d: %s", res.StatusCode, string(resBytes))
+		failure := fmt.Errorf("cloud llm request failed with status %d: %s", res.StatusCode, string(resBytes))
+		switch res.StatusCode {
+		case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return "", fmt.Errorf("%w: %w", errCloudGateway, failure)
+		}
+
+		return "", failure
 	}
 
 	return contentOf(resBytes)
