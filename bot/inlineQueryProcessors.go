@@ -89,14 +89,16 @@ func processInlineQuery(ctx context.Context, b *bot.Bot, update *models.Update) 
 	videoLine := []models.InlineKeyboardButton{videoBtn}
 	videoKbd := [][]models.InlineKeyboardButton{videoLine}
 
-	// Whatever is typed becomes the object of the size phrase too, not only
-	// the prompt: "@bot огурец" offers "Огурец у меня 17 см".
+	// Whatever is typed becomes the object of the size and depth phrases too,
+	// not only the prompt: "@bot огурец" offers "Огурец у меня 17 см".
 	sizeText := buildSizeText(userId, update.InlineQuery.Query)
+	depthText := buildDepthText(userId, update.InlineQuery.Query)
 	sizeDescription := "Каков твой дружок"
+	depthDescription := "Состояние подруженьки"
 	if object := sizeObject(update.InlineQuery.Query); object != "" {
-		sizeDescription = "Каков твой дружок: " + object
+		sizeDescription += ": " + object
+		depthDescription += ": " + object
 	}
-	depthText := buildDepthText(userId)
 
 	results := []models.InlineQueryResult{
 		&models.InlineQueryResultArticle{
@@ -122,7 +124,7 @@ func processInlineQuery(ctx context.Context, b *bot.Bot, update *models.Update) 
 		&models.InlineQueryResultArticle{
 			ID:                  "depth",
 			Title:               "Глубина Матильды",
-			Description:         "Состояние подруженьки",
+			Description:         depthDescription,
 			InputMessageContent: models.InputTextMessageContent{MessageText: depthText},
 		},
 	}

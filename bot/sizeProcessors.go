@@ -74,6 +74,12 @@ func sizeObject(object string) string {
 // is raised because the object starts the sentence. False when nothing was
 // typed.
 func customSizeTemplate(object string) (string, bool) {
+	return customObjectTemplate(object, sizePlaceholder)
+}
+
+// customObjectTemplate is shared with the depth phrase: the two differ only in
+// the placeholder.
+func customObjectTemplate(object, placeholder string) (string, bool) {
 	object = sizeObject(object)
 	if object == "" {
 		return "", false
@@ -82,7 +88,7 @@ func customSizeTemplate(object string) (string, bool) {
 	runes := []rune(object)
 	runes[0] = unicode.ToUpper(runes[0])
 
-	return string(runes) + " у меня " + sizePlaceholder + " см", true
+	return string(runes) + " у меня " + placeholder + " см", true
 }
 
 // generateSize draws a daily size from a normal distribution centred on

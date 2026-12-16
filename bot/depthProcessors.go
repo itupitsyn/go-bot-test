@@ -27,7 +27,10 @@ const (
 // requests within the day yield the same number. The phrase template is taken
 // from the DB by depthKey and must contain the {depth} placeholder; otherwise
 // the number is appended. A random emotion emoji is appended at the end.
-func buildDepthText(userID int64) string {
+//
+// object is what the person typed into the inline query. As with the size, it
+// replaces the object of the DB phrases: "пещера" gives "Пещера у меня 17 см".
+func buildDepthText(userID int64, object string) string {
 	generated := generateDepth()
 
 	depth, err := model.GetOrCreateTodayDepth(userID, generated)
@@ -36,13 +39,16 @@ func buildDepthText(userID int64) string {
 		depth = generated
 	}
 
-	template := "Матильда у меня {depth} см"
-	phrazes, err := model.GetPharzesByKey(depthKey, true)
-	if err != nil {
-		log.Println("[error] error getting depth phrazes", err)
-	}
-	if phrazes != nil && len(*phrazes) > 0 {
-		template = (*phrazes)[rand.IntN(len(*phrazes))].Value
+	template, ok := customObjectTemplate(object, depthPlaceholder)
+	if !ok {
+		template = "Матильда у меня {depth} см"
+		phrazes, err := model.GetPharzesByKey(depthKey, true)
+		if err != nil {
+			log.Println("[error] error getting depth phrazes", err)
+		}
+		if phrazes != nil && len(*phrazes) > 0 {
+			template = (*phrazes)[rand.IntN(len(*phrazes))].Value
+		}
 	}
 
 	return fmt.Sprintf("%s %s", formatDepthPhrase(template, depth), randomEmotionEmoji())
