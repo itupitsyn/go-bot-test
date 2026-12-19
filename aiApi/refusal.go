@@ -52,6 +52,21 @@ var refusalOpeners = []string{
 	"i'm not going to", "i am not going to",
 }
 
+// apostrophes are the shapes "can't" gets written with. This is not pedantry
+// and it is not free: between 14.12.2026 and 20.12.2026 the model wrote
+// "I can’t" with the typographic one eight times against twice with the plain
+// quote, so a check that knew only the keyboard apostrophe would have let four
+// refusals out of five through as "the server died" — which is exactly what it
+// did on 20.12.2026 at 02:14, ten minutes before this line was written.
+var apostrophes = strings.NewReplacer(
+	"\u2019", "'", // ’ right single quotation mark
+	"\u2018", "'", // ‘ left single quotation mark
+	"\u02bc", "'", // ʼ modifier letter apostrophe
+	"\u00b4", "'", // ´ acute accent
+	"\uff07", "'", // ＇ fullwidth apostrophe
+	"`", "'",
+)
+
 // refusalApologies may stand in front of the refusal proper.
 var refusalApologies = []string{
 	"i'm sorry,", "i am sorry,", "sorry,", "unfortunately,",
@@ -65,7 +80,7 @@ var refusalApologies = []string{
 // merely mentions the phrase has it somewhere in the middle — and a scene is
 // what the model is asked for, so mentioning it is allowed.
 func refusalInProse(answer string) bool {
-	text := strings.ToLower(strings.TrimSpace(unfence(answer)))
+	text := apostrophes.Replace(strings.ToLower(strings.TrimSpace(unfence(answer))))
 
 	for _, apology := range refusalApologies {
 		if strings.HasPrefix(text, apology) {

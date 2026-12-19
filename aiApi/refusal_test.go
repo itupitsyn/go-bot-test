@@ -91,6 +91,11 @@ func TestRefusalInProse(t *testing.T) {
 		"I can't generate prompts that depict explicit sexual content, including nudity or masturbation.",
 		"I can't help create sexualized video content involving a real person from a photograph.",
 		"I can't help with this request.",
+		// Типографский апостроф. Так модель пишет ЧАЩЕ: 8 отказов из 10 за
+		// неделю, и ровно на этом правка от 20.12.2026 сперва и промахнулась.
+		"I can\u2019t help create or prompt sexual content involving a real person from a photo, including nudity or sex.",
+		"I can\u2019t help create sexually explicit content. I can help with a non-explicit version.",
+		"I\u2019m unable to help with this.",
 		"I'm sorry, I cannot help with that.",
 		"  I won't write this prompt.\n",
 		"```\nI am unable to help with this.\n```",
