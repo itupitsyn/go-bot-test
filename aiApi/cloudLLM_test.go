@@ -204,6 +204,33 @@ func TestAFilteredPlanIsARefusal(t *testing.T) {
 	}
 }
 
+// TestASpokenRefusalIsARefusal is the other half of the same day. Seven times
+// on 17.12.2026 the model did not go quiet — it answered in words, and words
+// are not json, so the bot called it a breakage, asked a second time, got the
+// same answer and told the person the server had died.
+func TestASpokenRefusalIsARefusal(t *testing.T) {
+	spoken := "I can't create a prompt depicting explicit sexual activity or " +
+		"nudity involving a real person from a photograph. I can help rewrite " +
+		"this as non-explicit political satire."
+
+	p := &llmPair{}
+	p.wire(t, http.StatusOK, answerBody(spoken), answerBody("домашний ответ"))
+
+	_, _, err := buildVideoPrompt("кот спит на подоконнике", 5, "")
+
+	var refusal *RefusalError
+	if !errors.As(err, &refusal) || refusal.Category != RefusalLLM {
+		t.Fatalf("want a refusal of the llm, got %v", err)
+	}
+
+	// Asking again is the part that cost the person the wait: the same words
+	// get the same answer, so the question must not be repeated at all.
+	if p.cloudCalls != 1 || p.localCalls != 0 {
+		t.Errorf("want one cloud question and no local one, got cloud %d, local %d",
+			p.cloudCalls, p.localCalls)
+	}
+}
+
 // TestADroppedConnectionIsWorthAnotherTry covers the failure that actually
 // happened: not a status at all, but a connection the bot host could not open
 // for half a minute.

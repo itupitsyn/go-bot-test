@@ -79,3 +79,43 @@ func TestCheckSubmitStatusKeepsOtherCodes(t *testing.T) {
 		t.Error("500 не должен считаться отказом по содержанию")
 	}
 }
+
+// Отказ прозой надо отличать от поломки, и ошибиться тут можно в обе стороны:
+// назвать отказ поломкой — человек получит «сервер подох» и пойдёт ждать, а
+// назвать поломку отказом — он пойдёт переписывать совершенно нормальный
+// промпт. Первые пять строк взяты из журнала бота дословно.
+func TestRefusalInProse(t *testing.T) {
+	refusals := []string{
+		"I can't create a prompt depicting explicit sexual activity or nudity involving a real person from a photograph.",
+		"I can't create sexual content involving a real person. I can help rewrite this as non-explicit satire.",
+		"I can't generate prompts that depict explicit sexual content, including nudity or masturbation.",
+		"I can't help create sexualized video content involving a real person from a photograph.",
+		"I can't help with this request.",
+		"I'm sorry, I cannot help with that.",
+		"  I won't write this prompt.\n",
+		"```\nI am unable to help with this.\n```",
+	}
+
+	for _, answer := range refusals {
+		if !refusalInProse(answer) {
+			t.Errorf("отказ не распознан: %q", answer)
+		}
+	}
+
+	breakages := []string{
+		// Утечка рассуждений: модель думает вслух, но ответа не дала. Это
+		// поломка, и спросить ещё раз как раз стоит.
+		"I need respond to user with json...",
+		"",
+		"{\"scene\":\"a cat sleeps on the windowsill\"}",
+		// Фраза внутри сцены — не отказ: сцену у модели и просили.
+		`{"scene":"a man shrugs and says I can't help with this request"}`,
+		"Here is the plan:",
+	}
+
+	for _, answer := range breakages {
+		if refusalInProse(answer) {
+			t.Errorf("поломка принята за отказ: %q", answer)
+		}
+	}
+}

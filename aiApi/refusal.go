@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // ErrRefused means the generation service's content filter turned the request
@@ -33,6 +34,55 @@ const (
 // filter stopped. It comes with status 200 and, as seen on 17.12.2026, an
 // empty text.
 const llmFilterReason = "content_filter"
+
+// refusalOpeners are the words the model itself says no with. The provider's
+// own filter is the quiet one (llmFilterReason, empty text); the model answers
+// in prose, and prose arrives as a perfectly successful request.
+//
+// Taken from the journal, not imagined: every refusal between 15.12.2026 and
+// 17.12.2026 opened with one of these — "I can't create a prompt depicting…",
+// "I can't generate prompts that depict…", "I can't help create sexualized
+// video content…", "I can't help with this request."
+var refusalOpeners = []string{
+	"i can't", "i cannot", "i can not",
+	"i won't", "i will not",
+	"i'm unable", "i am unable",
+	"i'm not able", "i am not able",
+	"i don't create", "i do not create",
+	"i'm not going to", "i am not going to",
+}
+
+// refusalApologies may stand in front of the refusal proper.
+var refusalApologies = []string{
+	"i'm sorry,", "i am sorry,", "sorry,", "unfortunately,",
+	"i'm sorry.", "i am sorry.", "sorry.",
+}
+
+// refusalInProse tells a refusal from a breakage when an answer that was meant
+// to be json is not.
+//
+// Only the opening words count. A refusal starts with them, while a scene that
+// merely mentions the phrase has it somewhere in the middle — and a scene is
+// what the model is asked for, so mentioning it is allowed.
+func refusalInProse(answer string) bool {
+	text := strings.ToLower(strings.TrimSpace(unfence(answer)))
+
+	for _, apology := range refusalApologies {
+		if strings.HasPrefix(text, apology) {
+			text = strings.TrimSpace(strings.TrimPrefix(text, apology))
+
+			break
+		}
+	}
+
+	for _, opener := range refusalOpeners {
+		if strings.HasPrefix(text, opener) {
+			return true
+		}
+	}
+
+	return false
+}
 
 // RefusalError carries the category so the caller can tell those three apart.
 type RefusalError struct {

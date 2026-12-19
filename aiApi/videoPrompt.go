@@ -562,6 +562,17 @@ func knownForm(form string, lines []string) string {
 func parseVideoPlan(answer, request string, seconds float64) (videoPlan, error) {
 	var plan videoPlan
 	if err := json.Unmarshal([]byte(jsonObjectOf(answer)), &plan); err != nil {
+		// A model that says no says it in prose, and prose is not json. Until
+		// 20.12.2026 that came out of here as a breakage, so seven people on
+		// 17.12.2026 alone were told the server had died over a request that
+		// was simply declined — and each of them waited through a second ask
+		// that got the same words back.
+		if refusalInProse(answer) {
+			log.Printf("video plan: the model refused the content: %q\n", answer)
+
+			return videoPlan{}, &RefusalError{Category: RefusalLLM, Where: "prompt"}
+		}
+
 		return videoPlan{}, fmt.Errorf("video plan is not valid json (%w): %s", err, answer)
 	}
 
