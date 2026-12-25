@@ -91,6 +91,7 @@ func StartThumbnailServer(ctx context.Context, b *bot.Bot) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc(thumbnailPath, serveThumbnail(b))
+	mux.HandleFunc(memePath, serveMeme)
 
 	server := &http.Server{
 		Addr:              ":" + port,

@@ -128,6 +128,7 @@ func processInlineQuery(ctx context.Context, b *bot.Bot, update *models.Update) 
 			InputMessageContent: models.InputTextMessageContent{MessageText: depthText},
 		},
 	}
+	results = append(results, buildInlineMemeResults()...)
 	results = append(results, buildInlineImageResults(userId, update.InlineQuery.Query)...)
 
 	_, err := b.AnswerInlineQuery(ctx, &bot.AnswerInlineQueryParams{
