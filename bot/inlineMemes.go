@@ -33,7 +33,7 @@ type inlineMeme struct {
 var inlineMemes = []inlineMeme{
 	{
 		name:        "codex_limits",
-		title:       "Лимиты Codex сброшены",
+		title:       "Пора",
 		description: "Кушать подано",
 		width:       720,
 		height:      540,
